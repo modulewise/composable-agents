@@ -11,7 +11,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 composable-agents = { path = "../.." }
-composable-otel = { git = "https://github.com/modulewise/composable-runtime", branch = "main" }
+composable-opentelemetry = { git = "https://github.com/modulewise/composable-runtime", branch = "main" }
 composable-runtime.workspace = true
 composable-tools = { git = "https://github.com/modulewise/composable-tools", branch = "main" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }

@@ -13,7 +13,7 @@ use composable_agents::types::{
     TaskStatus,
 };
 use composable_agents::{AgentHost, AgentService, ModelUsage, usage_by_model};
-use composable_otel::OtelService;
+use composable_opentelemetry::OtelService;
 use composable_runtime::Runtime;
 use composable_tools::ToolService;
 

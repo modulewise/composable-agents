@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Parser;
 use composable_a2a_server::A2aService;
 use composable_agents::AgentService;
-use composable_otel::OtelService;
+use composable_opentelemetry::OtelService;
 use composable_runtime::Runtime;
 use composable_tools::ToolService;
 
