@@ -7,6 +7,6 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = { version = "0.63", features = ["async-spawn"] }
+wit-bindgen = { version = "0.64", features = ["async-spawn"] }
 
 [workspace]
