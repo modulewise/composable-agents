@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 agent-support = { path = "../../../../components/agents/agent-support" }
-wit-bindgen = { version = "0.63", features = ["async-spawn"] }
+wit-bindgen = { version = "0.64", features = ["async-spawn"] }
 
 # Built by `build.sh` as a component, to run the A2A TCK against the server.
 # It is not a member of the repository's workspace.

@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = { version = "0.63", features = ["async-spawn"] }
+wit-bindgen = { version = "0.64", features = ["async-spawn"] }
 
 # The server's integration tests build this package as a component.
 # It is not a member of the repository's workspace.

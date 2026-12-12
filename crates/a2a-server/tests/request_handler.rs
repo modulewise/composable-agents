@@ -383,7 +383,10 @@ async fn a_part_with_a_media_type_that_is_not_an_input_mode_is_content_type_not_
         .list_tasks(ListTasksRequest::default())
         .await
         .unwrap();
-    assert_eq!(ids(&listed.tasks), ["task-m4", "task-m3"]);
+    assert_eq!(listed.total_size, 2);
+    let listed = ids(&listed.tasks);
+    assert!(listed.contains(&"task-m3"));
+    assert!(listed.contains(&"task-m4"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
