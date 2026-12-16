@@ -2,6 +2,10 @@
 name = "a2a-tool"
 version = "0.1.0"
 edition = "2024"
+description = "Tool component implementing the composable:tools/tool interface for an agent on an A2A server"
+homepage = "https://github.com/modulewise/composable-agents/tree/main/components/a2a"
+license = "Apache-2.0"
+repository = "https://github.com/modulewise/composable-agents"
 
 [lib]
 crate-type = ["cdylib"]

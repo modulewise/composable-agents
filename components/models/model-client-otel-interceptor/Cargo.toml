@@ -2,6 +2,10 @@
 name = "model-client-otel-interceptor"
 version = "0.1.0"
 edition = "2024"
+description = "Model client interceptor component that emits OpenTelemetry spans for composable:models/client calls"
+homepage = "https://github.com/modulewise/composable-agents/tree/main/components/models"
+license = "Apache-2.0"
+repository = "https://github.com/modulewise/composable-agents"
 
 [lib]
 crate-type = ["cdylib"]
