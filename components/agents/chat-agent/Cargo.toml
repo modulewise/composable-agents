@@ -2,6 +2,10 @@
 name = "chat-agent"
 version = "0.1.0"
 edition = "2024"
+description = "Agent component implementing the composable:agents/agent interface with one model call per message"
+homepage = "https://github.com/modulewise/composable-agents/tree/main/components/agents"
+license = "Apache-2.0"
+repository = "https://github.com/modulewise/composable-agents"
 
 [lib]
 crate-type = ["cdylib"]

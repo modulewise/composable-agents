@@ -2,6 +2,10 @@
 name = "a2a-client"
 version = "0.1.0"
 edition = "2024"
+description = "A2A client component implementing the composable:a2a/client interface"
+homepage = "https://github.com/modulewise/composable-agents/tree/main/components/a2a"
+license = "Apache-2.0"
+repository = "https://github.com/modulewise/composable-agents"
 
 [lib]
 crate-type = ["cdylib"]

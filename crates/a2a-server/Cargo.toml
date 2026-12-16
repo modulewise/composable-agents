@@ -2,6 +2,8 @@
 name = "composable-a2a-server"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "a2a-server"
