@@ -4,7 +4,7 @@
 # span for each model call, as a child of the invocation's span.
 
 [component.traced-assistant]
-uri = "oci://localhost:5001/composable-agents/agent-otel-interceptor:latest"
+uri = "oci://ghcr.io/modulewise/component/agent-otel-interceptor:0.1.0"
 imports = ["assistant", "otel", "clocks", "random"]
 
 [agent.assistant]
@@ -17,7 +17,7 @@ report-reasoning = true
 report-tool-calls = true
 
 [component.traced-model]
-uri = "oci://localhost:5001/composable-agents/model-client-otel-interceptor:latest"
+uri = "oci://ghcr.io/modulewise/component/model-client-otel-interceptor:0.1.0"
 imports = ["model", "otel", "clocks", "random"]
 
 [capability.otel]

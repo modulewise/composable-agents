@@ -26,17 +26,6 @@ The config is split across files, which the CLI combines:
 - for `gemma`: Ollama serving `gemma4:31b`
 - for `gpt`: an OpenAI API key in `OPENAI_API_KEY`
 - for `claude`: an Anthropic API key in `ANTHROPIC_API_KEY`
-- the components pushed to a local registry (until they are published):
-  1. Start a registry on `localhost:5001`, e.g. with composable-runtime's
-     `examples/local-registry/start-registry.sh`.
-  2. Run `../../components/push-to-local-registry.sh`.
-  3. `run.sh` sets the environment for the registry. To run `agents`
-     directly, set it yourself:
-
-     ```sh
-     export COMPOSABLE_OCI_REGISTRY_CONFIG="$(pwd)/../../components/registries.toml"
-     export COMPOSABLE_OCI_ALLOW_LATEST=1
-     ```
 
 ## Run
 
@@ -70,7 +59,7 @@ usage: ollama gemma4:31b (3 calls): input 840, output 120, cache-read 526
 
 The usage line sums the task's model calls for each provider and model.
 
-To invoke the agent directly (set the environment variables shown above first):
+To invoke the agent directly:
 
 ```sh
 agents invoke agent.toml tools.toml gpt.toml -- assistant "What is 144 divided by 12, plus 3?"

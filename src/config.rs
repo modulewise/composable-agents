@@ -15,25 +15,25 @@ use composable_runtime::{
 use serde_json::{Map, Value, json};
 
 /// Handles each message by making one call to its model.
-const CHAT_AGENT: &str = "oci://localhost:5001/composable-agents/chat-agent:latest";
+const CHAT_AGENT: &str = "oci://ghcr.io/modulewise/component/chat-agent:0.1.0";
 
 /// Handles each message by calling its model in a loop, running the tools each
 /// response requests from its toolset.
-const TOOL_CALLING_AGENT: &str = "oci://localhost:5001/composable-agents/tool-calling-agent:latest";
+const TOOL_CALLING_AGENT: &str = "oci://ghcr.io/modulewise/component/tool-calling-agent:0.1.0";
 
 /// The model client for the Chat Completions API.
 const CHAT_COMPLETIONS_CLIENT: &str =
-    "oci://localhost:5001/composable-agents/chat-completions-client:latest";
+    "oci://ghcr.io/modulewise/component/chat-completions-client:0.1.0";
 
 /// The model client for Anthropic's Messages API.
 const ANTHROPIC_MESSAGES_CLIENT: &str =
-    "oci://localhost:5001/composable-agents/anthropic-messages-client:latest";
+    "oci://ghcr.io/modulewise/component/anthropic-messages-client:0.1.0";
 
 /// Calls one agent on an A2A server, as a tool.
-const A2A_TOOL: &str = "oci://localhost:5001/composable-agents/a2a-tool:latest";
+const A2A_TOOL: &str = "oci://ghcr.io/modulewise/component/a2a-tool:0.1.0";
 
 /// The A2A client every A2A tool imports.
-const A2A_CLIENT: &str = "oci://localhost:5001/composable-agents/a2a-client:latest";
+const A2A_CLIENT: &str = "oci://ghcr.io/modulewise/component/a2a-client:0.1.0";
 
 /// The HTTP client every model client and the A2A client import.
 const HTTP_CLIENT: &str = "oci://ghcr.io/componentized/http/client:0.1.0";
