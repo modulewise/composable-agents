@@ -32,10 +32,15 @@ jobs:
         run: |
           name="${{ steps.parse.outputs.name }}"
           version="${{ steps.parse.outputs.version }}"
-          json=$(cargo metadata --no-deps --format-version 1 \
+          json=$(cargo metadata --locked --no-deps --format-version 1 \
             | jq --arg n "$name" '.packages[] | select(.name == $n)')
           if [ -z "$json" ]; then
             echo "Component '$name' not found in cargo workspace" >&2
+            exit 1
+          fi
+          target_name=$(echo "$json" | jq -r '[.targets[] | select(.crate_types | index("cdylib")) | .name] | first // ""')
+          if [ -z "$target_name" ]; then
+            echo "Component '$name' has no cdylib target in Cargo.toml" >&2
             exit 1
           fi
           manifest_version=$(echo "$json" | jq -r '.version')
@@ -53,10 +58,13 @@ jobs:
               exit 1
             fi
           done
+          dir=$(dirname "$(echo "$json" | jq -r '.manifest_path')")
           echo "description=$description" >> "$GITHUB_OUTPUT"
           echo "homepage=$homepage" >> "$GITHUB_OUTPUT"
           echo "source=$repository" >> "$GITHUB_OUTPUT"
           echo "license=$license" >> "$GITHUB_OUTPUT"
+          echo "dir=${dir#"$GITHUB_WORKSPACE"/}" >> "$GITHUB_OUTPUT"
+          echo "target_name=$target_name" >> "$GITHUB_OUTPUT"
 
       - name: Add wasm32-unknown-unknown target
         run: rustup target add wasm32-unknown-unknown
@@ -65,28 +73,240 @@ jobs:
         uses: cargo-bins/cargo-binstall@v1.19.1
 
       - name: Install build tools
-        run: |
-          cargo binstall cargo-auditable --no-confirm
-          cargo binstall auditable2cdx --no-confirm
-          cargo binstall wasm-tools --no-confirm
+        run: cargo binstall cargo-cyclonedx@0.5.10 wasm-tools@1.264.0 --no-confirm
 
-      - name: Build core wasm with cargo-auditable
+      - name: Build core wasm
         working-directory: components
-        run: cargo auditable build -p ${{ steps.parse.outputs.name }} --target wasm32-unknown-unknown --release
+        run: cargo build --locked -p ${{ steps.parse.outputs.name }} --target wasm32-unknown-unknown --release
 
-      - name: Wrap as wasm component
+      # The metadata embedded in the component goes with the .wasm file
+      # wherever it is copied. It is added before the SBOM is generated, since
+      # the SBOM records the SHA-256 of the final file.
+      - name: Wrap as wasm component with embedded metadata
         working-directory: components
         run: |
           name="${{ steps.parse.outputs.name }}"
-          cargo_name="${name//-/_}"
+          target_name="${{ steps.meta.outputs.target_name }}"
           wasm-tools component new \
-            "target/wasm32-unknown-unknown/release/${cargo_name}.wasm" \
-            -o "/tmp/${name}.wasm"
+            "target/wasm32-unknown-unknown/release/${target_name}.wasm" \
+            -o "/tmp/${name}.unmarked.wasm"
+          wasm-tools metadata add "/tmp/${name}.unmarked.wasm" \
+            -o "/tmp/${name}.wasm" \
+            --description "${{ steps.meta.outputs.description }}" \
+            --licenses "${{ steps.meta.outputs.license }}" \
+            --source "${{ steps.meta.outputs.source }}" \
+            --homepage "${{ steps.meta.outputs.homepage }}" \
+            --revision "$GITHUB_SHA" \
+            --version "${{ steps.parse.outputs.version }}"
 
-      - name: Extract SBOM
+      # The SBOM follows the structure of componentized/build's sbom.sh: the
+      # component is the root, described by its SHA-256, and it depends on its
+      # package and on the Rust standard library. It differs as follows.
+      #
+      # - The root is named by where it is published,
+      #   modulewise:component-<name> for ghcr.io/modulewise/component/<name>.
+      # - A crate of this repository has a purl with a vcs_url of the repository
+      #   at the commit and the crate's directory, and that purl is also its
+      #   bom-ref. The SBOM keeps no file path of the machine that built it.
+      # - The tools include wasm-tools, which made the component and embedded
+      #   its metadata.
+      # - A crate's references of type "other" are removed. cargo-cyclonedx
+      #   makes them from the crate's links key, which names a native library,
+      #   not a URL.
+      # - A crate's license is acknowledged "declared", since it is what the
+      #   authors state in Cargo.toml, as cyclonedx-python does for licenses
+      #   from package metadata.
+      # - Crates and dependency links are filtered to those in this component's
+      #   own cargo tree, dropping crates and links added only by workspace
+      #   feature unification or disabled optional dependencies.
+      #
+      # A crate the component's code can't contain, such as a proc-macro, is
+      # scoped "excluded", since it only runs at compile time.
+      - name: Generate SBOM
+        working-directory: components
         run: |
+          set -euo pipefail
           name="${{ steps.parse.outputs.name }}"
-          auditable2cdx "/tmp/${name}.wasm" > "/tmp/${name}.cdx.json"
+          dir="${{ steps.meta.outputs.dir }}"
+          target=wasm32-unknown-unknown
+          wasm="/tmp/${name}.wasm"
+          sha256=$(sha256sum "$wasm" | cut -d' ' -f1)
+          epoch=$(git log -1 --format=%ct)
+
+          # The SBOM of each package of the workspace, as sbom-cargo.sh makes
+          # them. The component's package is kept, the others are removed.
+          packages=$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -r '.workspace_members as $m | .packages[]
+                | select(.id | IN($m[])) | .manifest_path | rtrimstr("/Cargo.toml")')
+          SOURCE_DATE_EPOCH="$epoch" cargo cyclonedx \
+            --manifest-path Cargo.toml \
+            --format json \
+            --spec-version 1.6 \
+            --target "$target" \
+            --no-build-deps \
+            --override-filename .sbom \
+            --quiet
+          mv "${GITHUB_WORKSPACE}/${dir}/.sbom.json" /tmp/package.cdx.json
+          while read -r path; do rm -f "${path}/.sbom.json"; done <<< "$packages"
+
+          # The crates and dependency links compiled for this component alone
+          # (without features unified from other workspace members or disabled
+          # optional dependencies), and the subset whose code the component can
+          # contain, as sbom.sh finds them.
+          tree=$(cargo tree --quiet --locked -p "$name" --target "$target" \
+              -e normal --prefix depth --format '{p}' \
+            | awk '{
+                match($0, /^[0-9]+/)
+                d = substr($0, 1, RLENGTH) + 0
+                pkg = substr($0, RLENGTH + 1)
+                sub(/ \(.*/, "", pkg)
+                sub(/ v/, "@", pkg)
+                stack[d] = pkg
+                if (d > 0) print stack[d - 1] "\t" pkg
+                else print pkg
+              }')
+          compiled=$(awk -F'\t' '{print $NF}' <<< "$tree" | sort -u | jq -R . | jq -s .)
+          edges=$(awk -F'\t' 'NF == 2 {print}' <<< "$tree" | sort -u \
+            | jq -R 'split("\t")' | jq -s '
+                group_by(.[0]) | map({key: .[0][0], value: map(.[1])}) | from_entries')
+          runtime=$(cargo tree --quiet --locked -p "$name" --target "$target" \
+              -e normal,no-proc-macro --prefix none --format '{p}' \
+            | sed -E 's/ \(.*//; s/ v/@/' | sort -u | jq -R . | jq -s .)
+
+          # Each adapter the component embeds, as sbom.sh finds them.
+          adapters=$(
+            wasm-tools metadata show --json "$wasm" \
+              | jq -c '.. | objects | select(has("module")) | .module
+                  | select((.name // "") | startswith("wit-component:adapter:"))' \
+              | while read -r module; do
+                  start=$(jq -r '.range.start' <<< "$module")
+                  end=$(jq -r '.range.end' <<< "$module")
+                  adapter_sha256=$(dd if="$wasm" iflag=skip_bytes,count_bytes \
+                    skip="$start" count=$((end - start)) status=none \
+                    | sha256sum | cut -d' ' -f1)
+                  jq -c --arg sha256 "$adapter_sha256" \
+                    '{name: (.name | ltrimstr("wit-component:adapter:")),
+                      sha256: $sha256, producers: (.producers // [])}' <<< "$module"
+                done \
+              | jq -s '.'
+          )
+
+          # The Rust standard library, by the commit of rustc, as sbom.sh
+          # names it.
+          rustc=$(rustc -vV)
+          rust_release=$(sed -n 's/^release: //p' <<< "$rustc")
+          rust_commit=$(sed -n 's/^commit-hash: //p' <<< "$rustc")
+
+          wasm_tools_version=$(wasm-tools --version | cut -d' ' -f2)
+
+          # The purl of each crate of this repository, by its cargo package
+          # id, which cargo-cyclonedx uses as its bom-ref. The vcs_url names
+          # the repository at the commit and the crate's directory in it.
+          local_crates=$(cargo metadata --locked --format-version 1 \
+            | jq --arg root "${GITHUB_WORKSPACE}/" \
+                --arg vcs "git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}@${GITHUB_SHA}" '
+                # Percent-encodes a purl component as the purl specification
+                # requires, leaving the colon unencoded.
+                def encode: @uri | gsub("%3A"; ":");
+                [.packages[] | select(.source == null)
+                  | (.manifest_path | rtrimstr("/Cargo.toml")) as $dir
+                  | if ($dir | startswith($root)) | not
+                    then error("crate outside the repository: \($dir)") else . end
+                  | {key: .id,
+                     value: "pkg:cargo/\(.name | encode)@\(.version | encode)?vcs_url=\("\($vcs)#\($dir | ltrimstr($root))" | encode)"}]
+                | from_entries')
+
+          jq --arg name "modulewise:component-${name}" --arg sha256 "$sha256" \
+              --arg epoch "$epoch" --arg root "$GITHUB_WORKSPACE" \
+              --arg target "$target" --arg rust_release "$rust_release" \
+              --arg rust_commit "$rust_commit" --arg wasm_tools "$wasm_tools_version" \
+              --argjson compiled "$compiled" --argjson edges "$edges" \
+              --argjson runtime "$runtime" --argjson adapters "$adapters" \
+              --argjson local_crates "$local_crates" '
+            # The purl of a crate of this repository, in place of its bom-ref.
+            def local_ref: $local_crates[.] // .;
+            def local_crate:
+              if $local_crates[."bom-ref"]
+              then .purl = $local_crates[."bom-ref"] | ."bom-ref" = .purl
+              else . end;
+            # A crate without the links key as a reference, and with its
+            # license acknowledged as declared.
+            def crate_fields:
+              (if .externalReferences
+               then .externalReferences |= map(select(.type != "other"))
+                 | if .externalReferences == [] then del(.externalReferences) else . end
+               else . end)
+              | (if .licenses
+                 then .licenses |= map(if .license then .license.acknowledgement = "declared"
+                                       else .acknowledgement = "declared" end)
+                 else . end);
+
+            # Every other purl from cargo-cyclonedx must be a crates.io purl,
+            # which has no qualifiers or subpath, and needs no encoding.
+            [.metadata.component, (.components // [])[]
+              | select($local_crates[."bom-ref"] | not) | .purl // empty
+              | select(test("^pkg:cargo/[A-Za-z0-9_-]+@[0-9A-Za-z.-]+$") | not)] as $unexpected
+            | if $unexpected != [] then error("unexpected purls: \($unexpected)") else . end
+            | .metadata.component |= (local_crate | crate_fields)
+            | .components = ((.components // [])
+                | map(select("\(.name)@\(.version)" | IN($compiled[]))
+                  | local_crate | crate_fields
+                  | if "\(.name)@\(.version)" | IN($runtime[]) then . else . + {scope: "excluded"} end))
+            | (.metadata.component | del(.components)) as $package
+            | ([$package, .components[]]
+                | map({key: .["bom-ref"], value: "\(.name)@\(.version)"})
+                | from_entries) as $nv
+            | .dependencies = ((.dependencies // [])
+                | map(.ref |= local_ref
+                  | select($nv[.ref])
+                  | ($edges[$nv[.ref]] // []) as $deps
+                  | if .dependsOn
+                    then .dependsOn |= map(local_ref | select($nv[.] and ($nv[.] | IN($deps[]))))
+                    else . end))
+            | {
+                type: "library",
+                "bom-ref": "rust-std:\($rust_commit):\($target)",
+                name: "rust-std",
+                version: $rust_release,
+                description: "the Rust standard library for \($target)",
+                purl: "pkg:github/rust-lang/rust@\($rust_commit)"
+              } as $rust_std
+            | [$adapters[] | {
+                type: "library",
+                "bom-ref": "adapter:\(.name)@\(.sha256)",
+                name: .name,
+                description: "a WASI adapter embedded in the component",
+                hashes: [{alg: "SHA-256", content: .sha256}],
+                properties: [.producers[] | .[0] as $field | .[1] | to_entries[]
+                  | {name: "producers:\($field):\(.key)", value: .value}]
+              }] as $adapter_components
+            | {type: "library", "bom-ref": "component:\($name)", name: $name,
+               hashes: [{alg: "SHA-256", content: $sha256}]} as $component
+            | {
+                bomFormat: "CycloneDX",
+                specVersion: "1.6",
+                version: 1,
+                metadata: {
+                  timestamp: ($epoch | tonumber | todate),
+                  tools: {components: (
+                    [.metadata.tools
+                      | if type == "array" then .[] elif type == "object" then .components[]? else empty end
+                      | {type: "application", name, version}]
+                    + [{type: "application", name: "wasm-tools", version: $wasm_tools}])},
+                  component: $component
+                },
+                components: ([$package, $rust_std] + $adapter_components + (.components // [])),
+                dependencies: (
+                  [{ref: $component["bom-ref"],
+                    dependsOn: ([$package["bom-ref"], $rust_std["bom-ref"]] + [$adapter_components[]["bom-ref"]])}]
+                  + (.dependencies // [])
+                  + [{ref: $rust_std["bom-ref"], dependsOn: []}]
+                  + [$adapter_components[] | {ref: .["bom-ref"], dependsOn: []}])
+              }
+            # No file path of the machine that built it may remain.
+            | [.. | strings | select(contains($root))] as $paths
+            | if $paths != [] then error("build paths remain: \($paths)") else . end
+          ' /tmp/package.cdx.json > "/tmp/${name}.build.cdx.json"
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v4
@@ -107,6 +327,34 @@ jobs:
           homepage: ${{ steps.meta.outputs.homepage }}
           licenses: ${{ steps.meta.outputs.license }}
 
+      # As publish.sh does, the root gets what is known once it is published:
+      # its version, a purl with the image's digest, its description and
+      # license, and the source at the commit it was built from.
+      - name: Complete SBOM
+        run: |
+          name="${{ steps.parse.outputs.name }}"
+          jq --arg name "$name" \
+              --arg version "${{ steps.parse.outputs.version }}" \
+              --arg digest "${{ steps.publish.outputs.digest }}" \
+              --arg repository "ghcr.io/modulewise/component/${name}" \
+              --arg description "${{ steps.meta.outputs.description }}" \
+              --arg license "${{ steps.meta.outputs.license }}" \
+              --arg source "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" \
+              --arg revision "$GITHUB_SHA" \
+              --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}/${{ steps.meta.outputs.dir }}" '
+            def encode: @uri | gsub("%3A"; ":");
+            .metadata.component += {
+              version: $version,
+              description: $description,
+              purl: "pkg:oci/\($name)@\($digest)?repository_url=\($repository | encode)&tag=\($version | encode)",
+              licenses: [{expression: $license, acknowledgement: "declared"}],
+              externalReferences: [
+                {type: "vcs", url: $source, comment: "revision \($revision)"},
+                {type: "website", url: $url}
+              ]
+            }
+          ' "/tmp/${name}.build.cdx.json" > "/tmp/${name}.cdx.json"
+
       - name: Install cosign
         uses: sigstore/cosign-installer@v4.1.2
 
@@ -122,3 +370,16 @@ jobs:
             --type cyclonedx \
             --predicate "/tmp/${name}.cdx.json" \
             ghcr.io/modulewise/component/${name}@${{ steps.publish.outputs.digest }}
+
+      # The signature and the SBOM attestation must verify as made by this
+      # workflow at this tag.
+      - name: Verify signature and SBOM attestation
+        run: |
+          image="ghcr.io/modulewise/component/${{ steps.parse.outputs.name }}@${{ steps.publish.outputs.digest }}"
+          identity="${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}"
+          issuer=https://token.actions.githubusercontent.com
+          cosign verify --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" "$image" > /dev/null
+          cosign verify-attestation --type cyclonedx \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" "$image" > /dev/null
