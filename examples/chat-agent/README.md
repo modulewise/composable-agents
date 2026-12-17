@@ -21,17 +21,6 @@ Each model has its own config:
   `ollama.toml`
 - for `openai`: an OpenAI API key in `OPENAI_API_KEY`
 - for `anthropic`: an Anthropic API key in `ANTHROPIC_API_KEY`
-- the components pushed to a local registry (until they are published):
-  1. Start a registry on `localhost:5001`, e.g. with composable-runtime's
-     `examples/local-registry/start-registry.sh`.
-  2. Run `../../components/push-to-local-registry.sh`.
-  3. `run.sh` sets the environment for the registry. To run `agents`
-     directly, set it yourself:
-
-     ```sh
-     export COMPOSABLE_OCI_REGISTRY_CONFIG="$(pwd)/../../components/registries.toml"
-     export COMPOSABLE_OCI_ALLOW_LATEST=1
-     ```
 
 ## Run
 

@@ -19,11 +19,6 @@ set -e
 cd "$(dirname "$0")"
 EXAMPLE="$(pwd)"
 
-# TEMPORARY: until the components are published to ghcr.io they are pulled from
-# the local registry targeted by ../../components/push-to-local-registry.sh
-export COMPOSABLE_OCI_REGISTRY_CONFIG="${COMPOSABLE_OCI_REGISTRY_CONFIG:-$EXAMPLE/../../components/registries.toml}"
-export COMPOSABLE_OCI_ALLOW_LATEST="${COMPOSABLE_OCI_ALLOW_LATEST:-1}"
-
 URL="${A2A_SERVER_URL:-http://127.0.0.1:4001}"
 MODEL="${MODEL:-gemma}"
 
